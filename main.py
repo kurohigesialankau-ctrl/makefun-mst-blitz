@@ -3,17 +3,23 @@
 Reads the graph from the single file mounted at /input/<id>.in and writes
 the answer to /output/<id>.out, as the make.fun program/v1 harness requires.
 
-Input format: first line `n m`; then `m` lines `u v w` (0-based vertices,
+Input: first line `n m`; then `m` lines `u v w` (0-based vertices,
 0 <= w < 2**62). Output: one line, the total weight of a minimum spanning
 tree, or -1 when the graph is not connected. A one-vertex graph scores 0.
 
-Method: Kruskal with union-find (path halving + union by size). Each edge is
-packed into one exact integer, (w << 32) | (u << 16) | v, so the sort is a
-single C-level sort of ints and the scan loop unpacks with shifts instead of
-tuple compares. The packing is exact: n <= 50000 < 2**16, w < 2**62, and
-Python integers never overflow or round, so totals past 2**63 stay exact.
-Loops (u == v) can never join two components and are skipped by the find;
-repeated edges are all kept, so the lightest copy wins on its own merit.
+Method: Kruskal with union-find (path halving + union by size). Each edge
+is packed into one exact integer, (w << 32) | (u << 16) | v, so the sort
+is a single C-level sort of plain ints and the scan loop unpacks with
+shifts instead of tuple compares. Packing is exact: n <= 50000 < 2**16
+and w < 2**62, and Python integers never overflow or round, so totals
+past 2**63 stay exact. Loops (u == v) can never join two components and
+are skipped before any find; repeated edges are all kept, so the lightest
+copy wins on its own merit.
+
+Revision notes (v2 over v1): the two `find` calls per edge are inlined
+into the scan loop (a Python-level call per edge was the main per-edge
+overhead), `parent`/`size` are bound to locals, and loops are skipped
+before the finds instead of paying for two finds that must agree.
 """
 
 import os
@@ -39,8 +45,8 @@ def solve(data):
     edges = [(w << 32) | (u << 16) | v for u, v, w in zip(it, it, it)]
     edges.sort()
 
-    parent = list(range(n))
-    size = [1] * n
+    par = list(range(n))
+    sz = [1] * n
     total = 0
     taken = 0
     need = n - 1
@@ -48,18 +54,20 @@ def solve(data):
         w = e >> 32
         u = (e >> 16) & 0xFFFF
         v = e & 0xFFFF
+        if u == v:
+            continue
         # find(u) with path halving, inlined (no call overhead)
-        while parent[u] != u:
-            parent[u] = parent[parent[u]]
-            u = parent[u]
-        while parent[v] != v:
-            parent[v] = parent[parent[v]]
-            v = parent[v]
+        while par[u] != u:
+            par[u] = par[par[u]]
+            u = par[u]
+        while par[v] != v:
+            par[v] = par[par[v]]
+            v = par[v]
         if u != v:
-            if size[u] < size[v]:
+            if sz[u] < sz[v]:
                 u, v = v, u
-            parent[v] = u
-            size[u] += size[v]
+            par[v] = u
+            sz[u] += sz[v]
             total += w
             taken += 1
             if taken == need:
